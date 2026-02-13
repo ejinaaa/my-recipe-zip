@@ -1,0 +1,150 @@
+'use client';
+
+import { useState, useEffect, Suspense } from 'react';
+import { useRouter } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
+import { ErrorBoundary } from 'react-error-boundary';
+import {
+  SearchBar,
+  SortButton,
+  FilterButton,
+  FilterBottomSheet,
+  SortBottomSheet,
+  ActiveFilterBadges,
+  useUrlQueryParams,
+  toCategoryFilter,
+  toCookingTimeRange,
+  isSortActive,
+  isFilterActive,
+} from '@/features/recipe-search';
+
+import { useCurrentProfileQuery } from '@/entities/user/api/hooks';
+import { recipeKeys } from '@/entities/recipe/api';
+import { PageContent } from '@/shared/ui/page-content';
+import { PageHeader } from '@/shared/ui/page-header';
+import { useSaveUrlOnUnmount } from '@/shared/lib';
+import { useNavigationStore } from '@/shared/model';
+import { BottomNavigation } from '@/widgets/bottom-navigation';
+import { RecipeList, RecipeListSkeleton } from '@/widgets/recipe-list';
+import { QueryErrorFallback } from '@/shared/ui/query-error-fallback';
+import { ROUTES } from '@/shared/config';
+import { FavoritesEmptyFallback } from './FavoritesEmptyFallback';
+
+export function FavoritesPage() {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const setLastFavoritesUrl = useNavigationStore(s => s.setLastFavoritesUrl);
+
+  // 언마운트 시 현재 URL을 전역 상태에 저장 (네비게이션 복귀용)
+  useSaveUrlOnUnmount(setLastFavoritesUrl);
+
+  // URL 쿼리 파라미터에서 상태 읽기/쓰기
+  const {
+    searchQuery,
+    sortBy,
+    categoryFilters,
+    cookingTimeRange,
+    setSearchQuery,
+    setSortBy,
+    setFilters,
+    resetSort,
+    removeCategoryFilter,
+    removeCookingTime,
+  } = useUrlQueryParams();
+
+  // 바텀시트 열림 상태 (로컬)
+  const [isFilterOpen, setIsFilterOpen] = useState(false);
+  const [isSortOpen, setIsSortOpen] = useState(false);
+
+  const { data: currentProfile } = useCurrentProfileQuery();
+  const userId = currentProfile?.id;
+
+  // 페이지 진입 시 레시피 목록 쿼리 무효화 (즐겨찾기 변경사항 반영)
+  useEffect(() => {
+    queryClient.invalidateQueries({
+      queryKey: recipeKeys.lists(),
+      exact: false,
+    });
+  }, [queryClient]);
+
+  const handleSearch = (query: string) => {
+    setSearchQuery(query);
+  };
+
+  const handleSortClick = () => {
+    setIsSortOpen(true);
+  };
+
+  const handleFilterClick = () => {
+    setIsFilterOpen(true);
+  };
+
+  return (
+    <div className='h-dvh flex flex-col bg-background'>
+      {/* Header */}
+      <PageHeader>
+        <SearchBar
+          defaultValue={searchQuery ?? undefined}
+          onSearch={handleSearch}
+          placeholder='어떤 요리를 찾으세요?'
+        />
+        <SortButton onClick={handleSortClick} isActive={isSortActive(sortBy)} />
+        <FilterButton
+          onClick={handleFilterClick}
+          isActive={isFilterActive(categoryFilters, cookingTimeRange)}
+        />
+      </PageHeader>
+
+      {/* Main */}
+      <PageContent>
+        <ActiveFilterBadges
+          sortBy={sortBy}
+          categoryFilters={categoryFilters}
+          cookingTimeRange={cookingTimeRange}
+          onRemoveSort={resetSort}
+          onRemoveCategoryFilter={removeCategoryFilter}
+          onRemoveCookingTime={removeCookingTime}
+        />
+        <ErrorBoundary
+          fallbackRender={({ resetErrorBoundary }) => (
+            <QueryErrorFallback
+              skeleton={<RecipeListSkeleton />}
+              onRetry={resetErrorBoundary}
+              onHome={() => router.push(ROUTES.RECIPES.LIST)}
+              title='즐겨찾기 목록을 가져오지 못했어요'
+              description='네트워크 상태를 확인하고 다시 시도해주세요'
+            />
+          )}
+        >
+          <Suspense fallback={<RecipeListSkeleton />}>
+            <RecipeList
+              searchQuery={searchQuery ?? undefined}
+              categories={toCategoryFilter(categoryFilters)}
+              cookingTimeRange={toCookingTimeRange(cookingTimeRange)}
+              sortBy={sortBy ?? undefined}
+              favoritesByUserId={userId}
+              emptyFallback={<FavoritesEmptyFallback />}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      </PageContent>
+
+      <BottomNavigation activeTab='favorites' />
+
+      <FilterBottomSheet
+        open={isFilterOpen}
+        onOpenChange={setIsFilterOpen}
+        initialFilters={categoryFilters}
+        initialCookingTime={cookingTimeRange ?? undefined}
+        onApply={setFilters}
+      />
+
+      <SortBottomSheet
+        open={isSortOpen}
+        onOpenChange={setIsSortOpen}
+        initialSortBy={sortBy ?? 'latest'}
+        onApply={setSortBy}
+      />
+    </div>
+  );
+}
